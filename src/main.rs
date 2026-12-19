@@ -1,3 +1,5 @@
+//! Command-line entry point for docxers.
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -5,7 +7,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use docxers::backend::docx::{write_document_xml, write_docx};
-use docxers::{interpret, parse};
+use docxers::{interpret_with_asset_dir, parse};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -38,7 +40,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse_from(args);
     let source = fs::read_to_string(&cli.source)?;
     let instructions = parse(&source)?;
-    let document = interpret(&instructions)?;
+    let asset_dir = cli
+        .source
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let document = interpret_with_asset_dir(&instructions, asset_dir)?;
 
     let output = cli.output.unwrap_or_else(|| {
         let mut path = cli.source.clone();

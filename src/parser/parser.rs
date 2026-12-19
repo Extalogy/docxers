@@ -1,9 +1,12 @@
+//! Recursive line-oriented syntax parsing implementation.
+
 use crate::document::formatting::{Alignment, Formatting};
 
-use super::commands::{FormatCommand, Instruction, Located};
+use super::commands::{FormatCommand, Instruction, ListKind, Located, RegionItem};
 use super::errors::ParseError;
 use super::lexer::{SourceLine, lex};
 
+/// Parses source text into line-numbered instructions.
 pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
     let lines = lex(source);
     let mut instructions = Vec::new();
@@ -109,7 +112,7 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
                 });
                 index += 1;
             }
-            "paragraph" | "font" | "color" => {
+            "paragraph" | "font" | "color" | "heading" => {
                 instructions.push(Located {
                     line: line.number,
                     value: Instruction::SetFormatting {
@@ -118,6 +121,117 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
                     },
                 });
                 index += 1;
+            }
+            "page" if words == ["page", "break"] => {
+                instructions.push(Located {
+                    line: line.number,
+                    value: Instruction::PageBreak,
+                });
+                index += 1;
+            }
+            "page" if words == ["page", "number"] => {
+                return Err(ParseError::new(
+                    line.number,
+                    "'page number' is only valid inside a header or footer",
+                ));
+            }
+            "list" if words.len() == 3 && words[2] == "start" => {
+                if text_start.is_none() {
+                    return Err(ParseError::new(
+                        line.number,
+                        "lists must be inside a text block",
+                    ));
+                }
+                let kind = match words[1] {
+                    "bullet" | "bullets" => ListKind::Bulleted,
+                    "number" | "numbered" => ListKind::Numbered,
+                    _ => {
+                        return Err(ParseError::new(
+                            line.number,
+                            "expected 'list bullet start' or 'list numbered start'",
+                        ));
+                    }
+                };
+                let (items, next) = parse_list(&lines, index, line.number)?;
+                instructions.push(Located {
+                    line: line.number,
+                    value: Instruction::List { kind, items },
+                });
+                index = next;
+            }
+            "list" => {
+                return Err(ParseError::new(
+                    line.number,
+                    "expected 'list bullet start', 'list numbered start', or 'list end'",
+                ));
+            }
+            "table" if words == ["table", "start"] => {
+                if text_start.is_none() {
+                    return Err(ParseError::new(
+                        line.number,
+                        "tables must be inside a text block",
+                    ));
+                }
+                let (rows, next) = parse_table(&lines, index, line.number)?;
+                instructions.push(Located {
+                    line: line.number,
+                    value: Instruction::Table(rows),
+                });
+                index = next;
+            }
+            "table" => {
+                return Err(ParseError::new(
+                    line.number,
+                    "expected 'table start' or 'table end'",
+                ));
+            }
+            "link" | "hyperlink" => {
+                instructions.push(Located {
+                    line: line.number,
+                    value: parse_hyperlink(line)?,
+                });
+                index += 1;
+            }
+            "image" => {
+                instructions.push(Located {
+                    line: line.number,
+                    value: parse_image(line)?,
+                });
+                index += 1;
+            }
+            "header" if words == ["header", "start"] => {
+                if text_start.is_some() {
+                    return Err(ParseError::new(
+                        line.number,
+                        "header definitions must be outside text blocks",
+                    ));
+                }
+                let (items, next) = parse_region(&lines, index, "header")?;
+                instructions.push(Located {
+                    line: line.number,
+                    value: Instruction::Header(items),
+                });
+                index = next;
+            }
+            "footer" if words == ["footer", "start"] => {
+                if text_start.is_some() {
+                    return Err(ParseError::new(
+                        line.number,
+                        "footer definitions must be outside text blocks",
+                    ));
+                }
+                let (items, next) = parse_region(&lines, index, "footer")?;
+                instructions.push(Located {
+                    line: line.number,
+                    value: Instruction::Footer(items),
+                });
+                index = next;
+            }
+            "header" | "footer" => {
+                return Err(ParseError::new(
+                    line.number,
+                    "expected 'header start' or 'footer start'",
+                ));
             }
             "persist" => {
                 let (command, command_line, consumed) = if words.len() == 1 {
@@ -168,6 +282,12 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
                 return Err(ParseError::new(
                     line.number,
                     "'repack' is no longer supported; pack formatting resets at 'text end'",
+                ));
+            }
+            "row" | "item" => {
+                return Err(ParseError::new(
+                    line.number,
+                    format!("'{0}' is only valid inside a matching block", words[0]),
                 ));
             }
             "pack end" => {
@@ -225,6 +345,16 @@ fn parse_format_command(line: &SourceLine<'_>) -> Result<FormatCommand, ParseErr
         ["font", "italic"] => Ok(FormatCommand::Italic(true)),
         ["font", "underline"] => Ok(FormatCommand::Underline(true)),
         ["font", "normal"] => Ok(FormatCommand::Normal),
+        ["heading", level] => {
+            let level = level.parse::<u8>().map_err(|_| invalid())?;
+            if !(1..=6).contains(&level) {
+                return Err(ParseError::new(
+                    line.number,
+                    "heading level must be between 1 and 6",
+                ));
+            }
+            Ok(FormatCommand::Heading(level))
+        }
         ["color", color] => {
             if color.len() != 6 || !color.chars().all(|character| character.is_ascii_hexdigit()) {
                 return Err(ParseError::new(
@@ -256,6 +386,223 @@ fn looks_like_malformed_command(line: &str) -> bool {
     let first = line.split_whitespace().next().unwrap_or_default();
     matches!(
         first,
-        "filename" | "paragraph" | "font" | "color" | "unpack" | "persist" | "repack"
+        "filename"
+            | "paragraph"
+            | "font"
+            | "color"
+            | "heading"
+            | "unpack"
+            | "persist"
+            | "repack"
+            | "page"
+            | "list"
+            | "table"
+            | "link"
+            | "hyperlink"
+            | "image"
+            | "header"
+            | "footer"
     )
+}
+
+fn parse_list(
+    lines: &[SourceLine<'_>],
+    start_index: usize,
+    start_line: usize,
+) -> Result<(Vec<String>, usize), ParseError> {
+    let mut items = Vec::new();
+    let mut index = start_index + 1;
+    while index < lines.len() {
+        let line = &lines[index];
+        if line.trimmed == "list end" {
+            if items.is_empty() {
+                return Err(ParseError::new(
+                    start_line,
+                    "a list must contain at least one item",
+                ));
+            }
+            return Ok((items, index + 1));
+        }
+        if let Some(item) = line.trimmed.strip_prefix("item") {
+            if item.is_empty() || item.starts_with(char::is_whitespace) {
+                items.push(item.trim_start().to_owned());
+            } else {
+                return Err(ParseError::new(line.number, "expected 'item <text>'"));
+            }
+        } else {
+            return Err(ParseError::new(
+                line.number,
+                "expected 'item <text>' or 'list end'",
+            ));
+        }
+        index += 1;
+    }
+    Err(ParseError::new(start_line, "list is missing 'list end'"))
+}
+
+fn parse_table(
+    lines: &[SourceLine<'_>],
+    start_index: usize,
+    start_line: usize,
+) -> Result<(Vec<Vec<String>>, usize), ParseError> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut index = start_index + 1;
+    while index < lines.len() {
+        let line = &lines[index];
+        if line.trimmed == "table end" {
+            if rows.is_empty() {
+                return Err(ParseError::new(
+                    start_line,
+                    "a table must contain at least one row",
+                ));
+            }
+            return Ok((rows, index + 1));
+        }
+        let Some(row) = line.trimmed.strip_prefix("row") else {
+            return Err(ParseError::new(
+                line.number,
+                "expected 'row <cell> | <cell>' or 'table end'",
+            ));
+        };
+        if !row.starts_with(char::is_whitespace) {
+            return Err(ParseError::new(
+                line.number,
+                "expected 'row <cell> | <cell>'",
+            ));
+        }
+        let cells: Vec<String> = row
+            .trim()
+            .split('|')
+            .map(|cell| cell.trim().to_owned())
+            .collect();
+        if cells.is_empty() || cells.iter().any(String::is_empty) {
+            return Err(ParseError::new(line.number, "table cells cannot be empty"));
+        }
+        if let Some(expected) = rows
+            .first()
+            .map(Vec::len)
+            .filter(|expected| cells.len() != *expected)
+        {
+            return Err(ParseError::new(
+                line.number,
+                format!("table rows must all contain {expected} cells"),
+            ));
+        }
+        rows.push(cells);
+        index += 1;
+    }
+    Err(ParseError::new(start_line, "table is missing 'table end'"))
+}
+
+fn parse_region(
+    lines: &[SourceLine<'_>],
+    start_index: usize,
+    region: &str,
+) -> Result<(Vec<RegionItem>, usize), ParseError> {
+    let start_line = lines[start_index].number;
+    let mut items = Vec::new();
+    let mut index = start_index + 1;
+    while index < lines.len() {
+        let line = &lines[index];
+        if line.trimmed == format!("{region} end") {
+            return Ok((items, index + 1));
+        }
+        if line.trimmed == "page number" {
+            items.push(RegionItem::PageNumber);
+        } else if line.trimmed == "header start" || line.trimmed == "footer start" {
+            return Err(ParseError::new(
+                line.number,
+                "header/footer blocks cannot be nested",
+            ));
+        } else {
+            items.push(RegionItem::Text(line.raw.to_owned()));
+        }
+        index += 1;
+    }
+    Err(ParseError::new(
+        start_line,
+        format!("{region} block is missing '{region} end'"),
+    ))
+}
+
+fn parse_hyperlink(line: &SourceLine<'_>) -> Result<Instruction, ParseError> {
+    let (_, value) = line
+        .trimmed
+        .split_once(char::is_whitespace)
+        .ok_or_else(|| ParseError::new(line.number, "expected 'link <url> | <label>'"))?;
+    let (url, text) = value
+        .split_once('|')
+        .ok_or_else(|| ParseError::new(line.number, "expected 'link <url> | <label>'"))?;
+    let url = url.trim();
+    let text = text.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.chars().any(char::is_whitespace)
+        || url.ends_with("://")
+        || text.is_empty()
+    {
+        return Err(ParseError::new(
+            line.number,
+            "hyperlinks require an HTTP(S) URL and non-empty label",
+        ));
+    }
+    Ok(Instruction::Hyperlink {
+        url: url.to_owned(),
+        text: text.to_owned(),
+    })
+}
+
+fn parse_image(line: &SourceLine<'_>) -> Result<Instruction, ParseError> {
+    let value = line
+        .trimmed
+        .strip_prefix("image")
+        .ok_or_else(|| {
+            ParseError::new(
+                line.number,
+                "expected 'image <path> <width-mm> <height-mm>'",
+            )
+        })?
+        .trim_start();
+    let tokens: Vec<_> = value.split_whitespace().collect();
+    if tokens.len() < 3 {
+        return Err(ParseError::new(
+            line.number,
+            "expected 'image <path> <width-mm> <height-mm>'",
+        ));
+    }
+    let height_mm = tokens[tokens.len() - 1].parse::<u32>().map_err(|_| {
+        ParseError::new(
+            line.number,
+            "image height must be a positive number of millimetres",
+        )
+    })?;
+    let width_mm = tokens[tokens.len() - 2].parse::<u32>().map_err(|_| {
+        ParseError::new(
+            line.number,
+            "image width must be a positive number of millimetres",
+        )
+    })?;
+    if !(1..=2000).contains(&width_mm) || !(1..=2000).contains(&height_mm) {
+        return Err(ParseError::new(
+            line.number,
+            "image dimensions must be between 1 and 2000 millimetres",
+        ));
+    }
+    let mut path = tokens[..tokens.len() - 2].join(" ");
+    if path.starts_with('"') || path.ends_with('"') {
+        if !(path.starts_with('"') && path.ends_with('"')) {
+            return Err(ParseError::new(
+                line.number,
+                "image path has unmatched quotes",
+            ));
+        }
+        path = path[1..path.len() - 1].to_owned();
+    }
+    if path.is_empty() {
+        return Err(ParseError::new(line.number, "image path cannot be empty"));
+    }
+    Ok(Instruction::Image {
+        path,
+        width_mm,
+        height_mm,
+    })
 }

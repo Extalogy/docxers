@@ -1,5 +1,7 @@
-pub mod executor;
-pub mod packs;
-pub mod state;
+//! Executes parsed source instructions into an intermediate document.
 
-pub use executor::interpret;
+mod executor;
+mod packs;
+mod state;
+
+pub use executor::{InterpretError, interpret, interpret_with_asset_dir};

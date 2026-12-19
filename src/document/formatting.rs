@@ -1,24 +1,44 @@
+//! Formatting properties shared by document elements and formatting packs.
+
 use crate::parser::commands::FormatCommand;
 
+/// Paragraph alignment supported by the text language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
+    /// Align text to the left margin.
     Left,
+    /// Center text between the margins.
     Center,
+    /// Align text to the right margin.
     Right,
+    /// Justify text between both margins.
     Justify,
 }
 
+/// Optional document formatting properties.
+///
+/// `None` means that the property is not explicitly set and Word may use its
+/// default or a paragraph style's value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Formatting {
+    /// Font size in points.
     pub font_size: Option<u32>,
+    /// Whether bold is enabled.
     pub bold: Option<bool>,
+    /// Whether italics are enabled.
     pub italic: Option<bool>,
+    /// Whether underline is enabled.
     pub underline: Option<bool>,
+    /// Six-digit RGB hexadecimal color.
     pub color: Option<String>,
+    /// Paragraph alignment.
     pub alignment: Option<Alignment>,
+    /// Built-in Word heading level, from one to six.
+    pub heading_level: Option<u8>,
 }
 
 impl Formatting {
+    /// Applies a formatting command to this set of properties.
     pub fn apply(&mut self, command: FormatCommand) {
         match command {
             FormatCommand::Alignment(value) => self.alignment = Some(value),
@@ -32,9 +52,11 @@ impl Formatting {
                 self.underline = Some(false);
             }
             FormatCommand::Color(value) => self.color = Some(value),
+            FormatCommand::Heading(value) => self.heading_level = Some(value),
         }
     }
 
+    /// Overlays properties explicitly set in `other`, preserving the rest.
     pub fn overlay(&mut self, other: &Formatting) {
         if other.font_size.is_some() {
             self.font_size = other.font_size;
@@ -53,6 +75,9 @@ impl Formatting {
         }
         if other.alignment.is_some() {
             self.alignment = other.alignment;
+        }
+        if other.heading_level.is_some() {
+            self.heading_level = other.heading_level;
         }
     }
 }

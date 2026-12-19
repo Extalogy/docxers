@@ -1,8 +1,10 @@
+//! Internal interpreter state for formatting scopes.
+
 use crate::document::formatting::Formatting;
 
 #[derive(Clone, Debug, Default)]
-pub struct InterpreterState {
-    pub formatting: Formatting,
-    pub persistent_formatting: Formatting,
-    pub text_scope: bool,
+pub(crate) struct InterpreterState {
+    pub(crate) formatting: Formatting,
+    pub(crate) persistent_formatting: Formatting,
+    pub(crate) text_scope: bool,
 }

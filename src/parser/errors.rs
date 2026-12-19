@@ -1,13 +1,19 @@
+//! Syntax errors returned by the parser.
+
 use std::error::Error;
 use std::fmt;
 
+/// A syntax error associated with a source line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
+    /// One-based line number where parsing failed.
     pub line: usize,
+    /// Human-readable diagnostic.
     pub message: String,
 }
 
 impl ParseError {
+    /// Creates a parser error for the specified source line.
     pub fn new(line: usize, message: impl Into<String>) -> Self {
         Self {
             line,

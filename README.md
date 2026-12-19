@@ -1,25 +1,61 @@
 # docxers
 
-`docxers` is a line-oriented text interpreter for creating Microsoft Word
-documents. It turns a readable `.txt` source into a `.docx` file, using an
-intermediate document model and a WordprocessingML (WML) backend. 
-It generates WML with `quick-xml` and packages
-the result as a DOCX ZIP archive.
+`docxers` is a Rust library and command-line application that turns a
+line-oriented text file into a Microsoft Word `.docx` document. It parses a
+small human-readable language into an intermediate document model, then writes
+WordprocessingML (WML) and packages it as a DOCX ZIP archive. The DOCX writer
+uses `quick-xml`; it does not depend on `docx-rs`.
 
 ## Features
 
-- Named formatting packs that can be reused in text blocks
-- Scoped formatting that resets at the end of each text block
-- Persistent style declarations for selected formatting properties
-- DOCX output, or the document's WML as standalone XML
-- Line-numbered syntax and interpreter errors
+- Paragraph alignment, headings, font size, bold, italic, underline, and color
+- Reusable formatting packs and persistent styles
+- Bulleted and numbered lists
+- Tables and page breaks
+- HTTP(S) hyperlinks
+- Embedded PNG and JPEG images
+- Default headers, footers, and dynamic page numbers
+- Standalone `word/document.xml` output for inspection
+- A documented Rust API for parsing, interpreting, and writing documents
 
 ## Installation
-```bash
-git clone https://github.com/Extalogy/docxers
-cd docxers
-cargo build
+
+Once `docxers` is published on crates.io, install the CLI with:
+
+```sh
+cargo install docxers
 ```
+
+To build and install from a source checkout, install the Rust stable toolchain
+and run the script for your platform from the repository root.
+
+**Windows PowerShell**
+
+```powershell
+.\scripts\build.ps1
+```
+
+This builds `target\release\docxers.exe`, installs it under
+`%LOCALAPPDATA%\Programs\docxers`, and adds that directory to the user PATH.
+
+**Linux, macOS, or WSL with Bash**
+
+```bash
+bash ./scripts/build.sh
+```
+
+This builds `target/release/docxers`, installs it to `~/.local/bin`, and adds
+that directory to the Bash, Zsh, or profile startup file. Restart the terminal
+or source the startup file for PATH changes to take effect in new shells. To
+use the executable in the current shell:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To build without installing, run `cargo build --release --locked`. The
+executable is written to `target/release/` (`docxers.exe` on Windows).
+
 ## Command-line usage
 
 ```text
@@ -29,80 +65,79 @@ docxers <source.txt> [output-path] [-xml]
 - `source.txt`: required input file.
 - `output-path`: optional destination. If omitted, the `filename` command is
   used, or `output` if the source has no `filename` command.
-- `-xml` or `--xml`: write the document's `word/document.xml` WML as a
-  standalone XML file instead of creating a DOCX archive.
+- `-xml` or `--xml`: write only the main `word/document.xml` part instead of
+  creating a DOCX archive. Related media, headers, and package relationships
+  are not included in this standalone XML file.
 
-If the output path has no extension, `.docx` is added, or `.xml` when XML mode
-is selected. An explicit extension is preserved.
-
-Examples:
+If the output path has no extension, `.docx` is added, or `.xml` in XML mode.
+An explicit extension is preserved.
 
 ```powershell
-docxers .\letter.txt
-docxers .\letter.txt .\build\letter.docx
-docxers .\letter.txt .\build\letter.xml -xml
+docxers .\report.txt
+docxers .\report.txt .\build\report.docx
+docxers .\report.txt .\build\report.xml -xml
 ```
 
 ## Source language
 
-### Example
+### Complete example
 
 ```text
-filename DOCXRS_TEST
+filename quarterly_report
 
-pack core start
-paragraph align justify
-font italic
-color efefef
+header start
+Quarterly report
+header end
+
+footer start
+Confidential
+page number
+footer end
+
+pack title start
+paragraph align center
+font bold
+color 000000
 pack end
 
 text start
-unpack core
-font size 18
-hello world from the right side
-text end
+unpack title
+heading 1
+Sales summary
 
-hello, this line is plain
+list bullet start
+item North region: 120
+item South region: 95
+list end
+
+table start
+row Region | Sales
+row North | 120
+row South | 95
+table end
+
+page break
+link https://example.com/report | View the online report
+image "assets/chart.png" 120 70
+text end
 ```
 
-This writes `DOCXRS_TEST.docx` beside the source file. Each ordinary source
-line becomes a paragraph. Text outside an explicit text block is plain.
+This creates `quarterly_report.docx` beside the source file. Each ordinary
+source line becomes a paragraph. Blank lines create empty paragraphs.
 
-### Document filename
+### Filename
 
 ```text
 filename report
 ```
 
-The filename is used when no output path is supplied on the command line.
-Provide the name without a `.docx` extension.
+Use the name without an extension. A command-line output path takes precedence
+over this value.
 
-### Formatting packs
+### Formatting
 
-Define a pack outside text blocks. It stores formatting commands but creates
-no document content:
-
-```text
-pack heading start
-paragraph align center
-font bold
-color 000000
-pack end
-```
-
-Apply the pack inside a text block with `unpack heading`. Packs can be composed
-in sequence; later packs override properties they define, while other active
-properties remain unchanged. A pack's formatting is scoped to the current text
-block and resets at `text end`. There is no `repack` command.
-
-### Text blocks and formatting
-
-Every formatted region uses `text start` and `text end`. `text begin` is an
-alias for `text start`. Formatting commands and `unpack` apply to following
-text in that block. At its end, local formatting resets to defaults, except
-for properties declared persistent.
-
-Supported formatting commands:
+Formatted text belongs inside `text start` / `text end`. `text begin` is an
+alias for `text start`.
 
 ```text
 paragraph align left
@@ -110,6 +145,13 @@ paragraph align center
 paragraph align right
 paragraph align justify
 
+heading 1
+heading 2
+```
+
+Heading levels range from 1 to 6 and use built-in Word heading styles.
+
+```text
 font size 12
 font bold
 font italic
@@ -122,9 +164,22 @@ color efefef
 ```
 
 Font sizes are specified in points (1–1638). Colors are six-digit hexadecimal
-RGB values, with or without uppercase letters.
+RGB values. `font normal` turns off bold, italic, and underline.
 
-### Persistent styles
+### Formatting packs and persistence
+
+Define packs outside text blocks. Pack definitions add no document content:
+
+```text
+pack emphasis start
+font bold
+color ff0000
+pack end
+```
+
+Apply a pack in a text block with `unpack emphasis`. Packs can be composed in
+sequence; later pack values override properties they define. Pack and other
+local formatting resets at `text end`.
 
 Prefix a formatting command with `persist` to carry its property into later
 text blocks:
@@ -133,7 +188,7 @@ text blocks:
 persist font bold
 ```
 
-The equivalent two-line form is also accepted:
+The two-line form is also accepted:
 
 ```text
 persist
@@ -141,32 +196,128 @@ font bold
 ```
 
 Persistent properties are inherited by each text block. A local command or
-pack can override one for that block; the persistent value is restored after
-`text end`. Ordinary text outside text blocks remains plain.
+pack can override one for that block; the persistent value returns at `text
+end`. Ordinary text outside text blocks remains plain.
 
-## Development
+### Lists
 
-Run the test suite and linter from the repository root:
+Lists must be inside a text block. Each item starts with `item`:
+
+```text
+list bullet start
+item First point
+item Second point
+list end
+
+list numbered start
+item First step
+item Second step
+list end
+```
+
+All items in a list use the same numbering level. Nested lists are not
+currently supported.
+
+### Tables
+
+Tables must be inside a text block. Use one pipe-separated `row` command per
+row. Rows must have the same number of non-empty cells:
+
+```text
+table start
+row Product | Quantity
+row Notebooks | 12
+row Pens | 24
+table end
+```
+
+### Page breaks and hyperlinks
+
+```text
+page break
+link https://example.com | Example website
+```
+
+Links must use HTTP or HTTPS and have a non-empty label.
+
+### Images
+
+```text
+image "assets/chart image.png" 120 70
+```
+
+Use PNG or JPEG files. The path can be absolute or relative to the source
+text file; width and height are required and expressed in millimetres (1–2000).
+The original image bytes are embedded in the DOCX.
+
+### Headers, footers, and page numbers
+
+Define at most one default header and one default footer outside text blocks.
+Each line becomes a paragraph. Add a dynamic Word page-number field with
+`page number`:
+
+```text
+header start
+Quarterly report
+header end
+
+footer start
+Confidential
+page number
+footer end
+```
+
+## Rust library API
+
+The crate exposes a public API in addition to the CLI. The main entry points
+are [`parse`](src/lib.rs), [`interpret`](src/lib.rs), and
+[`write_docx`](src/backend/docx.rs). A basic use from another Rust program:
+
+```rust,no_run
+use std::fs::File;
+
+use docxers::{interpret, parse};
+use docxers::backend::docx::write_docx;
+
+let source = "text start\nHello from the library\ntext end";
+let instructions = parse(source)?;
+let document = interpret(&instructions)?;
+write_docx(&document, File::create("hello.docx")?)?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `interpret_with_asset_dir` when image paths should resolve relative to a
+specific source directory. The public document model is available under
+`docxers::document`; formatting, blocks, paragraphs, runs, tables, lists, and
+images can also be constructed programmatically.
+
+API documentation can be generated locally:
+
+```sh
+cargo doc --no-deps --open
+```
+
+## Development and publishing
+
+Run the test suite, linter, and documentation checks from the repository root:
 
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 ```
 
-Check what will be included in a package before publishing:
+Inspect and validate the crate package before publishing:
 
 ```sh
 cargo package --list
 cargo publish --dry-run --locked
 ```
 
-For publishing, log in to crates.io with `cargo login`, then run
-`cargo publish --locked`. Never commit an API token. Published crate versions
-are immutable; increment `version` in `Cargo.toml` for each release.
+After authenticating with `cargo login`, publish with `cargo publish --locked`.
+Never commit a registry API token. Published versions are immutable; increment
+`version` in `Cargo.toml` for each release.
 
 ## License
 
-Licensed under either of the following, at your option:
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
-- MIT license ([LICENSE-MIT](LICENSE-MIT))
+This project is distributed under the MIT license. See [LICENSE](LICENSE).

@@ -1,5 +1,5 @@
 use docxers::parse;
-use docxers::parser::commands::Instruction;
+use docxers::parser::commands::{Instruction, ListKind, RegionItem};
 
 #[test]
 fn parses_text_alias_and_commands() {
@@ -66,4 +66,61 @@ fn parses_persist_as_a_modifier_for_the_next_style() {
         following_line[0].value,
         Instruction::SetFormatting { persist: true, .. }
     ));
+}
+
+#[test]
+fn parses_headings_lists_tables_breaks_links_images_and_regions() {
+    let parsed = parse(
+        "text start\nheading 2\nA section\n\
+         list bullet start\nitem one\nitem two\nlist end\n\
+         table start\nrow Name | Value\nrow total | 42\ntable end\n\
+         page break\nlink https://example.com | Site\nimage \"assets/cover art.png\" 80 40\ntext end\n\
+         header start\nDocument title\nheader end\nfooter start\npage number\nfooter end",
+    )
+    .unwrap();
+
+    assert!(matches!(
+        parsed.iter().find(|i| matches!(i.value, Instruction::List { .. })).unwrap().value,
+        Instruction::List { kind: ListKind::Bulleted, ref items } if items.len() == 2
+    ));
+    assert!(matches!(
+        parsed.iter().find(|i| matches!(i.value, Instruction::Table(_))).unwrap().value,
+        Instruction::Table(ref rows) if rows.len() == 2 && rows[0].len() == 2
+    ));
+    assert!(matches!(
+        parsed
+            .iter()
+            .find(|i| matches!(i.value, Instruction::PageBreak))
+            .unwrap()
+            .value,
+        Instruction::PageBreak
+    ));
+    assert!(matches!(
+        parsed.iter().find(|i| matches!(i.value, Instruction::Hyperlink { .. })).unwrap().value,
+        Instruction::Hyperlink { ref url, .. } if url == "https://example.com"
+    ));
+    assert!(matches!(
+        parsed.iter().find(|i| matches!(i.value, Instruction::Image { .. })).unwrap().value,
+        Instruction::Image { ref path, width_mm: 80, height_mm: 40 } if path == "assets/cover art.png"
+    ));
+    assert!(matches!(
+        parsed.iter().find(|i| matches!(i.value, Instruction::Footer(_))).unwrap().value,
+        Instruction::Footer(ref items) if items == &[RegionItem::PageNumber]
+    ));
+}
+
+#[test]
+fn rejects_malformed_document_features_with_line_numbers() {
+    let error = parse("text start\nheading 7").unwrap_err();
+    assert_eq!(error.line, 2);
+
+    let error = parse("text start\nlist numbered start\nitem one").unwrap_err();
+    assert!(error.message.contains("list end"));
+
+    let error =
+        parse("text start\ntable start\nrow one | two\nrow only\ntable end\ntext end").unwrap_err();
+    assert!(error.message.contains("2 cells"));
+
+    let error = parse("link file:///secret | not allowed").unwrap_err();
+    assert!(error.message.contains("HTTP(S)"));
 }

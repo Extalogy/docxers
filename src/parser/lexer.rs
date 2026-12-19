@@ -1,3 +1,5 @@
+//! Source-line splitting used by the parser.
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceLine<'a> {
     pub number: usize,
