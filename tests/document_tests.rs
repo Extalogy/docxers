@@ -1,3 +1,5 @@
+//! Integration tests for document serialization and DOCX package output.
+
 use std::io::{Cursor, Read};
 
 use docxers::backend::docx::{write_document_xml, write_docx};
@@ -11,13 +13,17 @@ use std::fs;
 use zip::ZipArchive;
 
 #[test]
+/// Ensures text is XML-escaped and run and paragraph formatting is serialized.
 fn xml_writer_escapes_text_and_emits_formatting() {
     let mut document = Document::new("example");
     let formatting = Formatting {
         font_size: Some(18),
+        font_family: Some("Times New Roman".to_owned()),
         bold: Some(true),
         italic: Some(true),
         underline: Some(true),
+        subscript: None,
+        superscript: None,
         color: Some("EFEFEF".to_owned()),
         alignment: Some(Alignment::Justify),
         heading_level: None,
@@ -30,6 +36,7 @@ fn xml_writer_escapes_text_and_emits_formatting() {
     assert!(xml.contains("w:val=\"both\""));
     assert!(xml.contains("w:val=\"36\""));
     assert!(xml.contains("w:val=\"EFEFEF\""));
+    assert!(xml.contains("w:ascii=\"Times New Roman\""));
     assert!(xml.contains("A &lt; B &amp; C"));
 
     let mut reader = Reader::from_str(&xml);
@@ -41,6 +48,42 @@ fn xml_writer_escapes_text_and_emits_formatting() {
 }
 
 #[test]
+/// Ensures font-family and vertical-alignment properties reach DOCX runs.
+fn serializes_font_family_and_inline_subscript() {
+    let source = "text start\nfont family \"Times New Roman\"\n\
+                  font subscript >H2O<\nfont superscript >x2<\ntext end";
+    let document = interpret(&parse(source).unwrap()).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    write_docx(&document, &mut bytes).unwrap();
+    let mut archive = ZipArchive::new(Cursor::new(bytes.into_inner())).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("w:ascii=\"Times New Roman\""));
+    assert!(xml.contains("w:val=\"subscript\""));
+    assert!(xml.contains("w:val=\"superscript\""));
+    assert!(xml.contains(">H2O<"));
+    assert!(xml.contains(">x2<"));
+}
+
+#[test]
+/// Ensures surrounding source indentation is absent from generated WML text.
+fn generated_paragraph_text_has_no_unintended_leading_spaces() {
+    let document =
+        interpret(&parse("text start\n  content starts at the margin  \ntext end").unwrap())
+            .unwrap();
+    let mut xml = Vec::new();
+    write_document_xml(&document, &mut xml).unwrap();
+    let xml = String::from_utf8(xml).unwrap();
+    assert!(xml.contains(">content starts at the margin<"));
+    assert!(!xml.contains(">  content starts"));
+}
+
+#[test]
+/// Ensures a minimal document contains the required DOCX package parts.
 fn creates_a_valid_docx_zip_with_required_parts() {
     let mut document = Document::new("sample");
     document.push_text("DOCX output".to_owned(), Formatting::default());
@@ -60,6 +103,7 @@ fn creates_a_valid_docx_zip_with_required_parts() {
 }
 
 #[test]
+/// Ensures block and package parts are generated for common Word elements.
 fn serializes_headings_lists_tables_page_breaks_links_and_page_regions() {
     let source = "header start\nQuarterly report\nheader end\n\
                   footer start\npage number\nfooter end\n\
@@ -139,6 +183,7 @@ fn serializes_headings_lists_tables_page_breaks_links_and_page_regions() {
 }
 
 #[test]
+/// Ensures PNG and JPEG assets resolve relative to the source directory.
 fn embeds_png_images_with_document_relative_paths() {
     let directory = std::env::temp_dir().join(format!("docxers-image-test-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();

@@ -23,6 +23,7 @@ impl ParseError {
 }
 
 impl fmt::Display for ParseError {
+    /// Formats the source location and syntax diagnostic.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "line {}: {}", self.line, self.message)
     }

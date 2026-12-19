@@ -9,6 +9,7 @@ use clap::Parser;
 use docxers::backend::docx::{write_document_xml, write_docx};
 use docxers::{interpret_with_asset_dir, parse};
 
+/// Parsed command-line options.
 #[derive(Debug, Parser)]
 #[command(
     name = "docxers",
@@ -16,12 +17,16 @@ use docxers::{interpret_with_asset_dir, parse};
     about = "Convert text instructions into a DOCX document"
 )]
 struct Cli {
+    /// Path to the source text file.
     source: PathBuf,
+    /// Optional DOCX or XML output path.
     output: Option<PathBuf>,
+    /// Write standalone document XML rather than a DOCX archive.
     #[arg(long)]
     xml: bool,
 }
 
+/// Runs the command-line application and reports failures to stderr.
 fn main() {
     if let Err(error) = run() {
         eprintln!("docxers: {error}");
@@ -29,6 +34,7 @@ fn main() {
     }
 }
 
+/// Parses the source file, interprets it, and writes the selected output.
 fn run() -> Result<(), Box<dyn Error>> {
     let args = std::env::args_os().enumerate().map(|(index, arg)| {
         if index > 0 && arg == "-xml" {
@@ -71,6 +77,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Adds the default extension only when the output path has none.
 fn with_extension(mut path: PathBuf, extension: &str) -> PathBuf {
     if path.extension().is_none() {
         path.set_extension(extension);

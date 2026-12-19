@@ -15,7 +15,7 @@ pub enum Alignment {
     Justify,
 }
 
-/// Optional document formatting properties.
+/// Optional text and paragraph formatting properties.
 ///
 /// `None` means that the property is not explicitly set and Word may use its
 /// default or a paragraph style's value.
@@ -23,12 +23,18 @@ pub enum Alignment {
 pub struct Formatting {
     /// Font size in points.
     pub font_size: Option<u32>,
+    /// Font family or typeface name.
+    pub font_family: Option<String>,
     /// Whether bold is enabled.
     pub bold: Option<bool>,
     /// Whether italics are enabled.
     pub italic: Option<bool>,
     /// Whether underline is enabled.
     pub underline: Option<bool>,
+    /// Whether subscript is enabled.
+    pub subscript: Option<bool>,
+    /// Whether superscript is enabled.
+    pub superscript: Option<bool>,
     /// Six-digit RGB hexadecimal color.
     pub color: Option<String>,
     /// Paragraph alignment.
@@ -43,13 +49,18 @@ impl Formatting {
         match command {
             FormatCommand::Alignment(value) => self.alignment = Some(value),
             FormatCommand::FontSize(value) => self.font_size = Some(value),
+            FormatCommand::FontFamily(value) => self.font_family = Some(value),
             FormatCommand::Bold(value) => self.bold = Some(value),
             FormatCommand::Italic(value) => self.italic = Some(value),
             FormatCommand::Underline(value) => self.underline = Some(value),
+            FormatCommand::Subscript(value) => self.subscript = Some(value),
+            FormatCommand::Superscript(value) => self.superscript = Some(value),
             FormatCommand::Normal => {
                 self.bold = Some(false);
                 self.italic = Some(false);
                 self.underline = Some(false);
+                self.subscript = Some(false);
+                self.superscript = Some(false);
             }
             FormatCommand::Color(value) => self.color = Some(value),
             FormatCommand::Heading(value) => self.heading_level = Some(value),
@@ -61,6 +72,9 @@ impl Formatting {
         if other.font_size.is_some() {
             self.font_size = other.font_size;
         }
+        if other.font_family.is_some() {
+            self.font_family.clone_from(&other.font_family);
+        }
         if other.bold.is_some() {
             self.bold = other.bold;
         }
@@ -69,6 +83,12 @@ impl Formatting {
         }
         if other.underline.is_some() {
             self.underline = other.underline;
+        }
+        if other.subscript.is_some() {
+            self.subscript = other.subscript;
+        }
+        if other.superscript.is_some() {
+            self.superscript = other.superscript;
         }
         if other.color.is_some() {
             self.color.clone_from(&other.color);

@@ -1,11 +1,15 @@
+//! Integration tests for formatting packs and text-scope behavior.
+
 use docxers::document::formatting::Alignment;
 use docxers::document::model::{Block, Paragraph};
 use docxers::{interpret, parse};
 
+/// Parses and interprets a source fixture expected to be valid.
 fn compile(source: &str) -> docxers::document::Document {
     interpret(&parse(source).unwrap()).unwrap()
 }
 
+/// Returns a paragraph block or fails with a useful test diagnostic.
 fn paragraph(document: &docxers::document::Document, index: usize) -> &Paragraph {
     match &document.blocks[index] {
         Block::Paragraph(paragraph) => paragraph,
@@ -14,6 +18,7 @@ fn paragraph(document: &docxers::document::Document, index: usize) -> &Paragraph
 }
 
 #[test]
+/// Verifies that pack properties override prior values and preserve others.
 fn defines_and_applies_pack_with_property_precedence() {
     let document = compile(
         "pack core start\nparagraph align justify\nfont italic\ncolor efefef\nfont size 15\npack end\n\
@@ -30,6 +35,7 @@ fn defines_and_applies_pack_with_property_precedence() {
 }
 
 #[test]
+/// Verifies that text-end resets local and pack formatting automatically.
 fn text_end_resets_pack_and_local_formatting_without_repack() {
     let document = compile(
         "pack core start\nfont italic\ncolor efefef\npack end\n\
@@ -51,6 +57,7 @@ fn text_end_resets_pack_and_local_formatting_without_repack() {
 }
 
 #[test]
+/// Verifies persistent properties are inherited by subsequent text blocks.
 fn persisted_formatting_survives_text_end_and_is_inherited_by_next_block() {
     let document = compile(
         "persist font bold\npersist\ncolor ff0000\n\
@@ -80,6 +87,7 @@ fn persisted_formatting_survives_text_end_and_is_inherited_by_next_block() {
 }
 
 #[test]
+/// Allows persistent properties to be declared inside a text block.
 fn persistent_style_can_be_declared_inside_a_text_block() {
     let document = compile(
         "text start\npersist font italic\nfont size 18\nfirst\ntext end\n\
@@ -101,6 +109,7 @@ fn persistent_style_can_be_declared_inside_a_text_block() {
 }
 
 #[test]
+/// Ensures a pack overrides a persistent property for only one block.
 fn pack_values_override_persistent_values_only_inside_the_block() {
     let document = compile(
         "persist color ff0000\npack dark start\ncolor 000000\npack end\n\
@@ -118,6 +127,31 @@ fn pack_values_override_persistent_values_only_inside_the_block() {
 }
 
 #[test]
+/// Ensures a persistent font family remains set between text blocks.
+fn persistent_font_family_survives_text_block_boundaries() {
+    let document = compile(
+        "persist font family \"Times New Roman\"\n\
+         text start\nfirst block\ntext end\n\
+         text start\nsecond block\ntext end",
+    );
+    assert_eq!(
+        paragraph(&document, 0).runs[0]
+            .formatting
+            .font_family
+            .as_deref(),
+        Some("Times New Roman")
+    );
+    assert_eq!(
+        paragraph(&document, 1).runs[0]
+            .formatting
+            .font_family
+            .as_deref(),
+        Some("Times New Roman")
+    );
+}
+
+#[test]
+/// Verifies packs compose while new blocks start with default local styling.
 fn packs_can_be_composed_and_independent_text_blocks_are_plain_by_default() {
     let document = compile(
         "pack first start\nfont bold\npack end\npack second start\nfont italic\npack end\n\
@@ -140,6 +174,7 @@ fn packs_can_be_composed_and_independent_text_blocks_are_plain_by_default() {
 }
 
 #[test]
+/// Reports unknown packs and duplicate pack names.
 fn reports_unknown_packs_and_duplicate_definitions() {
     let error = interpret(&parse("text start\nunpack missing\ntext end").unwrap()).unwrap_err();
     assert!(error.message.contains("unknown pack"));
@@ -151,6 +186,7 @@ fn reports_unknown_packs_and_duplicate_definitions() {
 }
 
 #[test]
+/// Checks the documented example produces the expected formatted paragraphs.
 fn parse_and_interpret_example_input_without_repack() {
     let document = compile(
         "pack core start\nparagraph align justify\nfont italic\ncolor efefef\npack end\n\
@@ -171,6 +207,7 @@ fn parse_and_interpret_example_input_without_repack() {
 }
 
 #[test]
+/// Rejects the retired repack directive and incomplete persist directives.
 fn rejects_repack_and_dangling_persist_directives() {
     let error = parse("repack core").unwrap_err();
     assert!(error.message.contains("no longer supported"));

@@ -1,7 +1,10 @@
+//! Integration tests for source parsing and syntax diagnostics.
+
 use docxers::parse;
 use docxers::parser::commands::{Instruction, ListKind, RegionItem};
 
 #[test]
+/// Parses the text-block alias and ordinary formatting commands.
 fn parses_text_alias_and_commands() {
     let parsed = parse(
         "text begin\nparagraph align justify\nfont size 18\nfont normal\ncolor efefef\nhello\ntext end\n",
@@ -18,6 +21,7 @@ fn parses_text_alias_and_commands() {
 }
 
 #[test]
+/// Ensures pack definitions produce instructions without leaking body text.
 fn parses_pack_definitions_without_content() {
     let parsed = parse("pack core start\nfont italic\ncolor efefef\npack end\n").unwrap();
     assert_eq!(parsed.len(), 1);
@@ -28,6 +32,7 @@ fn parses_pack_definitions_without_content() {
 }
 
 #[test]
+/// Reports invalid formatting values and missing block terminators.
 fn reports_invalid_values_and_missing_closures_with_lines() {
     let error = parse("text start\nfont size many\ntext end").unwrap_err();
     assert_eq!(error.line, 2);
@@ -45,6 +50,7 @@ fn reports_invalid_values_and_missing_closures_with_lines() {
 }
 
 #[test]
+/// Rejects command-looking lines with invalid syntax.
 fn reports_malformed_commands_instead_of_treating_them_as_text() {
     let error = parse("paragraph align diagonal").unwrap_err();
     assert!(error.message.contains("invalid formatting command"));
@@ -54,6 +60,7 @@ fn reports_malformed_commands_instead_of_treating_them_as_text() {
 }
 
 #[test]
+/// Accepts both supported persist directive forms.
 fn parses_persist_as_a_modifier_for_the_next_style() {
     let inline = parse("persist font bold").unwrap();
     assert!(matches!(
@@ -69,6 +76,7 @@ fn parses_persist_as_a_modifier_for_the_next_style() {
 }
 
 #[test]
+/// Parses headings, lists, tables, page breaks, links, images, and regions.
 fn parses_headings_lists_tables_breaks_links_images_and_regions() {
     let parsed = parse(
         "text start\nheading 2\nA section\n\
@@ -110,6 +118,7 @@ fn parses_headings_lists_tables_breaks_links_images_and_regions() {
 }
 
 #[test]
+/// Reports line-numbered errors for malformed document elements.
 fn rejects_malformed_document_features_with_line_numbers() {
     let error = parse("text start\nheading 7").unwrap_err();
     assert_eq!(error.line, 2);
@@ -123,4 +132,66 @@ fn rejects_malformed_document_features_with_line_numbers() {
 
     let error = parse("link file:///secret | not allowed").unwrap_err();
     assert!(error.message.contains("HTTP(S)"));
+}
+
+#[test]
+/// Parses font families and dedicated subscript and superscript runs.
+fn parses_font_families_and_subscript_superscript_inline_runs() {
+    let parsed = parse(
+        "text start\nfont family \"Times New Roman\"\n\
+         font subscript >H2O<\nfont superscript >x2<\ntext end",
+    )
+    .unwrap();
+    assert!(matches!(
+        parsed[1].value,
+        Instruction::SetFormatting { ref command, .. }
+            if matches!(command, docxers::parser::commands::FormatCommand::FontFamily(name) if name == "Times New Roman")
+    ));
+    assert!(matches!(
+        parsed[2].value,
+        Instruction::RichText(ref segments)
+            if segments.len() == 1
+                && segments[0].text == "H2O"
+                && segments[0].vertical_alignment
+                    == Some(docxers::parser::commands::VerticalAlignment::Subscript)
+    ));
+    assert!(matches!(
+        parsed[3].value,
+        Instruction::RichText(ref segments)
+            if segments.len() == 1
+                && segments[0].text == "x2"
+                && segments[0].vertical_alignment
+                    == Some(docxers::parser::commands::VerticalAlignment::Superscript)
+    ));
+
+    let error = parse("text start\nfont family \"\"\ntext end").unwrap_err();
+    assert!(error.message.contains("non-empty"));
+}
+
+#[test]
+/// Keeps plain text and multiple formatted runs in one paragraph.
+fn parses_mixed_plain_and_formatted_inline_runs_in_one_paragraph() {
+    let parsed =
+        parse("text start\nWater H font subscript >2<O and x font superscript >2< tail\ntext end")
+            .unwrap();
+    assert!(matches!(
+        parsed[1].value,
+        Instruction::RichText(ref segments)
+            if segments.len() == 5
+                && segments[0].text == "Water H "
+                && segments[1].text == "2"
+                && segments[2].text == "O and x "
+                && segments[3].text == "2"
+                && segments[4].text == " tail"
+    ));
+}
+
+#[test]
+/// Removes unintended indentation around source text lines.
+fn trims_unintentional_source_line_indentation() {
+    let parsed = parse("text start\n  content starts at the margin  \ntext end").unwrap();
+    assert!(matches!(
+        parsed[1].value,
+        Instruction::Text(ref text) if text == "content starts at the margin"
+    ));
 }

@@ -8,7 +8,8 @@ uses `quick-xml`; it does not depend on `docx-rs`.
 
 ## Features
 
-- Paragraph alignment, headings, font size, bold, italic, underline, and color
+- Paragraph alignment, headings, font family, font size, bold, italic,
+  underline, subscript, superscript, and color
 - Reusable formatting packs and persistent styles
 - Bulleted and numbered lists
 - Tables and page breaks
@@ -19,17 +20,15 @@ uses `quick-xml`; it does not depend on `docx-rs`.
 - A documented Rust API for parsing, interpreting, and writing documents
 
 ## Installation
-
-Once `docxers` is published on crates.io, install the CLI with:
-
+# Rust
 ```sh
-cargo install docxers
+git clone https://github.com/Extalogy/docxers.git
+cd docxers
+cargo build
 ```
 
-To build and install from a source checkout, install the Rust stable toolchain
-and run the script for your platform from the repository root.
-
-**Windows PowerShell**
+Or if you want to build and put docxers into your window `PATH`:
+# Windows PowerShell
 
 ```powershell
 .\scripts\build.ps1
@@ -38,7 +37,7 @@ and run the script for your platform from the repository root.
 This builds `target\release\docxers.exe`, installs it under
 `%LOCALAPPDATA%\Programs\docxers`, and adds that directory to the user PATH.
 
-**Linux, macOS, or WSL with Bash**
+# Linux or WSL
 
 ```bash
 bash ./scripts/build.sh
@@ -52,10 +51,6 @@ use the executable in the current shell:
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
-To build without installing, run `cargo build --release --locked`. The
-executable is written to `target/release/` (`docxers.exe` on Windows).
-
 ## Command-line usage
 
 ```text
@@ -152,6 +147,8 @@ heading 2
 Heading levels range from 1 to 6 and use built-in Word heading styles.
 
 ```text
+font family Arial
+font family "Times New Roman"
 font size 12
 font bold
 font italic
@@ -164,7 +161,36 @@ color efefef
 ```
 
 Font sizes are specified in points (1–1638). Colors are six-digit hexadecimal
-RGB values. `font normal` turns off bold, italic, and underline.
+RGB values. `font normal` turns off bold, italic, underline, subscript, and
+superscript.
+
+Font family and other text formatting apply to subsequent text within the
+current text block. Use `persist` to carry a property into later text blocks.
+
+Subscript and superscript are inline properties. Wrap only the affected text
+in angle delimiters:
+
+```text
+The formula is H font subscript >2<O and x font superscript >2<.
+```
+
+The resulting paragraph contains multiple inline runs: ordinary text, a
+subscript run, more ordinary text, and a superscript run. The properties apply
+only to the text between `>` and `<`.
+
+The document model follows this hierarchy:
+
+```text
+Document
+└── block-level elements (paragraphs, lists, tables, page breaks, images, font)
+    └── inline elements (text runs and hyperlinks)
+        └── properties (font family, font size, subscript, alignment, ...)
+            └── values (strings, integers, booleans, ...)
+```
+
+This keeps content and formatting separate: for example, `font family "Times
+New Roman"` sets a string-valued run property, while `font subscript >2<`
+applies a boolean-style vertical-position property only to one inline run.
 
 ### Formatting packs and persistence
 
@@ -198,6 +224,10 @@ font bold
 Persistent properties are inherited by each text block. A local command or
 pack can override one for that block; the persistent value returns at `text
 end`. Ordinary text outside text blocks remains plain.
+
+Leading and trailing whitespace around a source text line is ignored. Spaces
+between words are preserved. This avoids editor indentation unexpectedly
+adding whitespace to every generated paragraph.
 
 ### Lists
 
@@ -296,28 +326,6 @@ API documentation can be generated locally:
 ```sh
 cargo doc --no-deps --open
 ```
-
-## Development and publishing
-
-Run the test suite, linter, and documentation checks from the repository root:
-
-```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
-```
-
-Inspect and validate the crate package before publishing:
-
-```sh
-cargo package --list
-cargo publish --dry-run --locked
-```
-
-After authenticating with `cargo login`, publish with `cargo publish --locked`.
-Never commit a registry API token. Published versions are immutable; increment
-`version` in `Cargo.toml` for each release.
-
 ## License
 
 This project is distributed under the MIT license. See [LICENSE](LICENSE).

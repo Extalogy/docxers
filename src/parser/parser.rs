@@ -2,7 +2,9 @@
 
 use crate::document::formatting::{Alignment, Formatting};
 
-use super::commands::{FormatCommand, Instruction, ListKind, Located, RegionItem};
+use super::commands::{
+    FormatCommand, InlineSegment, Instruction, ListKind, Located, RegionItem, VerticalAlignment,
+};
 use super::errors::ParseError;
 use super::lexer::{SourceLine, lex};
 
@@ -113,12 +115,16 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
                 index += 1;
             }
             "paragraph" | "font" | "color" | "heading" => {
-                instructions.push(Located {
-                    line: line.number,
-                    value: Instruction::SetFormatting {
+                let instruction = match parse_inline_segments(line.trimmed, line.number)? {
+                    Some(segments) => Instruction::RichText(segments),
+                    None => Instruction::SetFormatting {
                         command: parse_format_command(line)?,
                         persist: false,
                     },
+                };
+                instructions.push(Located {
+                    line: line.number,
+                    value: instruction,
                 });
                 index += 1;
             }
@@ -300,9 +306,17 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
                 if looks_like_malformed_command(line.trimmed) {
                     return Err(ParseError::new(line.number, "invalid command"));
                 }
+                if let Some(segments) = parse_inline_segments(line.trimmed, line.number)? {
+                    instructions.push(Located {
+                        line: line.number,
+                        value: Instruction::RichText(segments),
+                    });
+                    index += 1;
+                    continue;
+                }
                 instructions.push(Located {
                     line: line.number,
-                    value: Instruction::Text(line.raw.to_owned()),
+                    value: Instruction::Text(line.trimmed.to_owned()),
                 });
                 index += 1;
             }
@@ -318,6 +332,7 @@ pub fn parse(source: &str) -> Result<Vec<Located<Instruction>>, ParseError> {
     Ok(instructions)
 }
 
+/// Parses and validates a single formatting command.
 fn parse_format_command(line: &SourceLine<'_>) -> Result<FormatCommand, ParseError> {
     let words: Vec<_> = line.trimmed.split_whitespace().collect();
     let invalid = || {
@@ -341,6 +356,7 @@ fn parse_format_command(line: &SourceLine<'_>) -> Result<FormatCommand, ParseErr
             }
             Ok(FormatCommand::FontSize(size))
         }
+        ["font", "family", ..] => Ok(FormatCommand::FontFamily(parse_font_family(line)?)),
         ["font", "bold"] => Ok(FormatCommand::Bold(true)),
         ["font", "italic"] => Ok(FormatCommand::Italic(true)),
         ["font", "underline"] => Ok(FormatCommand::Underline(true)),
@@ -368,6 +384,97 @@ fn parse_format_command(line: &SourceLine<'_>) -> Result<FormatCommand, ParseErr
     }
 }
 
+/// Extracts and validates the font-family value from a source line.
+fn parse_font_family(line: &SourceLine<'_>) -> Result<String, ParseError> {
+    let value = line
+        .trimmed
+        .strip_prefix("font family")
+        .expect("matched font family")
+        .trim();
+    let family = if value.starts_with('"') || value.ends_with('"') {
+        if !(value.starts_with('"') && value.ends_with('"')) || value.len() < 3 {
+            return Err(ParseError::new(
+                line.number,
+                "font family quotes must enclose a non-empty name",
+            ));
+        }
+        &value[1..value.len() - 1]
+    } else {
+        value
+    };
+    if family.trim().is_empty() || family.chars().any(char::is_control) {
+        return Err(ParseError::new(
+            line.number,
+            "font family must be a non-empty name without control characters",
+        ));
+    }
+    Ok(family.to_owned())
+}
+
+/// Splits one source line into plain, subscript, and superscript text runs.
+fn parse_inline_segments(
+    line: &str,
+    line_number: usize,
+) -> Result<Option<Vec<InlineSegment>>, ParseError> {
+    const SUBSCRIPT: &str = "font subscript >";
+    const SUPERSCRIPT: &str = "font superscript >";
+    let mut segments = Vec::new();
+    let mut remaining = line;
+
+    loop {
+        let subscript = remaining
+            .find(SUBSCRIPT)
+            .map(|index| (index, SUBSCRIPT.len(), VerticalAlignment::Subscript));
+        let superscript = remaining
+            .find(SUPERSCRIPT)
+            .map(|index| (index, SUPERSCRIPT.len(), VerticalAlignment::Superscript));
+        let next = match (subscript, superscript) {
+            (Some(left), Some(right)) => Some(if left.0 <= right.0 { left } else { right }),
+            (Some(found), None) | (None, Some(found)) => Some(found),
+            (None, None) => None,
+        };
+        let Some((index, marker_len, vertical_alignment)) = next else {
+            if segments.is_empty() {
+                return Ok(None);
+            }
+            if !remaining.is_empty() {
+                segments.push(InlineSegment {
+                    text: remaining.to_owned(),
+                    vertical_alignment: None,
+                });
+            }
+            return Ok(Some(segments));
+        };
+
+        if index > 0 {
+            segments.push(InlineSegment {
+                text: remaining[..index].to_owned(),
+                vertical_alignment: None,
+            });
+        }
+        let content_start = index + marker_len;
+        let content = &remaining[content_start..];
+        let end = content.find('<').ok_or_else(|| {
+            ParseError::new(
+                line_number,
+                "inline-formatted text is missing its closing '<'",
+            )
+        })?;
+        if end == 0 {
+            return Err(ParseError::new(
+                line_number,
+                "inline-formatted text cannot be empty",
+            ));
+        }
+        segments.push(InlineSegment {
+            text: content[..end].to_owned(),
+            vertical_alignment: Some(vertical_alignment),
+        });
+        remaining = &content[end + 1..];
+    }
+}
+
+/// Validates a pack or document filename token.
 fn validate_name(name: &str, line: usize) -> Result<String, ParseError> {
     if name.is_empty()
         || !name
@@ -382,6 +489,7 @@ fn validate_name(name: &str, line: usize) -> Result<String, ParseError> {
     Ok(name.to_owned())
 }
 
+/// Detects known command keywords that were written with invalid syntax.
 fn looks_like_malformed_command(line: &str) -> bool {
     let first = line.split_whitespace().next().unwrap_or_default();
     matches!(
@@ -405,6 +513,7 @@ fn looks_like_malformed_command(line: &str) -> bool {
     )
 }
 
+/// Reads list items through the matching `list end` line.
 fn parse_list(
     lines: &[SourceLine<'_>],
     start_index: usize,
@@ -440,6 +549,7 @@ fn parse_list(
     Err(ParseError::new(start_line, "list is missing 'list end'"))
 }
 
+/// Reads table rows and validates a consistent number of cells.
 fn parse_table(
     lines: &[SourceLine<'_>],
     start_index: usize,
@@ -494,6 +604,7 @@ fn parse_table(
     Err(ParseError::new(start_line, "table is missing 'table end'"))
 }
 
+/// Reads header or footer items through the matching end marker.
 fn parse_region(
     lines: &[SourceLine<'_>],
     start_index: usize,
@@ -525,6 +636,7 @@ fn parse_region(
     ))
 }
 
+/// Parses and validates an HTTP(S) link and its visible label.
 fn parse_hyperlink(line: &SourceLine<'_>) -> Result<Instruction, ParseError> {
     let (_, value) = line
         .trimmed
@@ -551,6 +663,7 @@ fn parse_hyperlink(line: &SourceLine<'_>) -> Result<Instruction, ParseError> {
     })
 }
 
+/// Parses an image path and display dimensions in millimetres.
 fn parse_image(line: &SourceLine<'_>) -> Result<Instruction, ParseError> {
     let value = line
         .trimmed

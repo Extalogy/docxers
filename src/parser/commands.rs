@@ -38,6 +38,8 @@ pub enum Instruction {
     TextEnd,
     /// Adds one line of ordinary text.
     Text(String),
+    /// Adds a paragraph containing plain and property-formatted inline runs.
+    RichText(Vec<InlineSegment>),
     /// Adds a manual page break.
     PageBreak,
     /// Adds an ordered or unordered list.
@@ -89,6 +91,24 @@ pub enum RegionItem {
     PageNumber,
 }
 
+/// Vertical baseline position for an inline text run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerticalAlignment {
+    /// Render text below the baseline.
+    Subscript,
+    /// Render text above the baseline.
+    Superscript,
+}
+
+/// Text content and optional inline vertical-position property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineSegment {
+    /// Segment text.
+    pub text: String,
+    /// Vertical alignment for this segment, if it is subscript or superscript.
+    pub vertical_alignment: Option<VerticalAlignment>,
+}
+
 /// A formatting property command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormatCommand {
@@ -96,13 +116,19 @@ pub enum FormatCommand {
     Alignment(Alignment),
     /// Font size in points.
     FontSize(u32),
+    /// Font family or typeface name.
+    FontFamily(String),
     /// Bold toggle.
     Bold(bool),
     /// Italic toggle.
     Italic(bool),
     /// Underline toggle.
     Underline(bool),
-    /// Reset bold, italic, and underline.
+    /// Subscript toggle.
+    Subscript(bool),
+    /// Superscript toggle.
+    Superscript(bool),
+    /// Reset bold, italic, underline, subscript, and superscript.
     Normal,
     /// RGB hexadecimal font color.
     Color(String),

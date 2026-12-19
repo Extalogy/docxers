@@ -22,6 +22,7 @@ const CONTENT_TYPES_NAMESPACE: &str =
 const OFFICE_RELATIONSHIP_BASE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
+/// Writer specialized for building an XML part in memory.
 type XmlWriter = Writer<Cursor<Vec<u8>>>;
 
 /// Writes the main `word/document.xml` part to `output`.
@@ -81,6 +82,7 @@ pub fn write_docx<W: Write + Seek>(document: &Document, output: W) -> Result<(),
     Ok(())
 }
 
+/// Renders the document body and final section properties as XML bytes.
 fn render_document_xml(document: &Document) -> Result<Vec<u8>, quick_xml::Error> {
     let links = collect_links(document);
     let mut writer = new_writer()?;
@@ -146,6 +148,7 @@ fn render_document_xml(document: &Document) -> Result<Vec<u8>, quick_xml::Error>
     Ok(finish_writer(writer))
 }
 
+/// Writes a header or footer reference into the final section properties.
 fn write_section_reference(
     writer: &mut XmlWriter,
     tag: &'static str,
@@ -158,6 +161,7 @@ fn write_section_reference(
     Ok(())
 }
 
+/// Serializes a paragraph's paragraph properties and ordered inline runs.
 fn write_paragraph(
     writer: &mut XmlWriter,
     paragraph: &Paragraph,
@@ -201,6 +205,7 @@ fn write_paragraph(
     Ok(())
 }
 
+/// Serializes text, hyperlink, or page-field content for one run.
 fn write_run(writer: &mut XmlWriter, run: &Run, links: &[String]) -> Result<(), quick_xml::Error> {
     match &run.content {
         RunContent::Text(text) => write_text_run(writer, text, &run.formatting, None),
@@ -222,6 +227,7 @@ fn write_run(writer: &mut XmlWriter, run: &Run, links: &[String]) -> Result<(), 
     }
 }
 
+/// Writes a styled text run, optionally using a character style.
 fn write_text_run(
     writer: &mut XmlWriter,
     text: &str,
@@ -244,15 +250,24 @@ fn write_text_run(
     Ok(())
 }
 
+/// Writes run-level formatting properties in WordprocessingML.
 fn write_run_properties(
     writer: &mut XmlWriter,
     formatting: &Formatting,
 ) -> Result<(), quick_xml::Error> {
+    if let Some(family) = &formatting.font_family {
+        let mut fonts = BytesStart::new("w:rFonts");
+        fonts.push_attribute(("w:ascii", family.as_str()));
+        fonts.push_attribute(("w:hAnsi", family.as_str()));
+        fonts.push_attribute(("w:eastAsia", family.as_str()));
+        fonts.push_attribute(("w:cs", family.as_str()));
+        writer.write_event(Event::Empty(fonts))?;
+    }
     write_boolean_property(writer, "w:b", formatting.bold)?;
     write_boolean_property(writer, "w:i", formatting.italic)?;
-    if let Some(underline) = formatting.underline {
-        let mut element = BytesStart::new("w:u");
-        element.push_attribute(("w:val", if underline { "single" } else { "none" }));
+    if let Some(color) = &formatting.color {
+        let mut element = BytesStart::new("w:color");
+        element.push_attribute(("w:val", color.as_str()));
         writer.write_event(Event::Empty(element))?;
     }
     if let Some(size) = formatting.font_size {
@@ -261,14 +276,33 @@ fn write_run_properties(
         element.push_attribute(("w:val", value.as_str()));
         writer.write_event(Event::Empty(element))?;
     }
-    if let Some(color) = &formatting.color {
-        let mut element = BytesStart::new("w:color");
-        element.push_attribute(("w:val", color.as_str()));
+    if let Some(underline) = formatting.underline {
+        let mut element = BytesStart::new("w:u");
+        element.push_attribute(("w:val", if underline { "single" } else { "none" }));
         writer.write_event(Event::Empty(element))?;
+    }
+    match (formatting.subscript, formatting.superscript) {
+        (Some(true), _) => {
+            let mut element = BytesStart::new("w:vertAlign");
+            element.push_attribute(("w:val", "subscript"));
+            writer.write_event(Event::Empty(element))?;
+        }
+        (_, Some(true)) => {
+            let mut element = BytesStart::new("w:vertAlign");
+            element.push_attribute(("w:val", "superscript"));
+            writer.write_event(Event::Empty(element))?;
+        }
+        (Some(false), _) | (_, Some(false)) => {
+            let mut element = BytesStart::new("w:vertAlign");
+            element.push_attribute(("w:val", "baseline"));
+            writer.write_event(Event::Empty(element))?;
+        }
+        _ => {}
     }
     Ok(())
 }
 
+/// Writes an enabled or explicitly disabled Word boolean property.
 fn write_boolean_property(
     writer: &mut XmlWriter,
     tag: &'static str,
@@ -284,6 +318,7 @@ fn write_boolean_property(
     Ok(())
 }
 
+/// Writes escaped text while preserving intentional interior whitespace.
 fn write_text(writer: &mut XmlWriter, text: &str) -> Result<(), quick_xml::Error> {
     let mut element = BytesStart::new("w:t");
     element.push_attribute(("xml:space", "preserve"));
@@ -293,6 +328,7 @@ fn write_text(writer: &mut XmlWriter, text: &str) -> Result<(), quick_xml::Error
     Ok(())
 }
 
+/// Writes a dynamic Word page-number field.
 fn write_page_number(writer: &mut XmlWriter) -> Result<(), quick_xml::Error> {
     let mut field = BytesStart::new("w:fldSimple");
     field.push_attribute(("w:instr", " PAGE "));
@@ -302,6 +338,7 @@ fn write_page_number(writer: &mut XmlWriter) -> Result<(), quick_xml::Error> {
     Ok(())
 }
 
+/// Writes a paragraph containing a manual page break.
 fn write_page_break(writer: &mut XmlWriter) -> Result<(), quick_xml::Error> {
     writer.write_event(Event::Start(BytesStart::new("w:p")))?;
     writer.write_event(Event::Start(BytesStart::new("w:r")))?;
@@ -313,6 +350,7 @@ fn write_page_break(writer: &mut XmlWriter) -> Result<(), quick_xml::Error> {
     Ok(())
 }
 
+/// Writes every item with the selected numbering instance.
 fn write_list(
     writer: &mut XmlWriter,
     list: &ListBlock,
@@ -325,6 +363,7 @@ fn write_list(
     Ok(())
 }
 
+/// Writes table properties and rows.
 fn write_table(
     writer: &mut XmlWriter,
     table: &Table,
@@ -359,6 +398,7 @@ fn write_table(
     Ok(())
 }
 
+/// Writes a table cell and its single text paragraph.
 fn write_table_cell(
     writer: &mut XmlWriter,
     cell: &TableCell,
@@ -383,6 +423,7 @@ fn write_table_cell(
     Ok(())
 }
 
+/// Writes an inline DrawingML picture and its relationship reference.
 fn write_image_paragraph(
     writer: &mut XmlWriter,
     image: &Image,
@@ -470,6 +511,7 @@ fn write_image_paragraph(
     Ok(())
 }
 
+/// Renders header or footer paragraphs under the requested WML root.
 fn render_region(
     paragraphs: &[Paragraph],
     root_name: &'static str,
@@ -485,6 +527,7 @@ fn render_region(
     Ok(finish_writer(writer))
 }
 
+/// Renders default text styles, six heading styles, and hyperlink style.
 fn render_styles() -> Result<Vec<u8>, quick_xml::Error> {
     let mut writer = new_writer()?;
     let mut root = BytesStart::new("w:styles");
@@ -551,6 +594,7 @@ fn render_styles() -> Result<Vec<u8>, quick_xml::Error> {
     Ok(finish_writer(writer))
 }
 
+/// Writes one built-in paragraph style and optional heading outline level.
 fn write_paragraph_style(
     writer: &mut XmlWriter,
     style_id: &str,
@@ -602,6 +646,7 @@ fn write_paragraph_style(
     Ok(())
 }
 
+/// Renders numbering definitions and instances used by document lists.
 fn render_numbering(document: &Document) -> Result<Vec<u8>, quick_xml::Error> {
     let mut writer = new_writer()?;
     let mut root = BytesStart::new("w:numbering");
@@ -634,6 +679,7 @@ fn render_numbering(document: &Document) -> Result<Vec<u8>, quick_xml::Error> {
     Ok(finish_writer(writer))
 }
 
+/// Writes a single-level bullet or decimal numbering definition.
 fn write_abstract_numbering(
     writer: &mut XmlWriter,
     abstract_id: u8,
@@ -692,6 +738,7 @@ fn write_abstract_numbering(
     Ok(())
 }
 
+/// Renders relationships used by the document body and linked package parts.
 fn render_document_relationships(document: &Document) -> Result<Vec<u8>, quick_xml::Error> {
     let mut writer = new_writer()?;
     let mut root = BytesStart::new("Relationships");
@@ -758,6 +805,7 @@ fn render_document_relationships(document: &Document) -> Result<Vec<u8>, quick_x
     Ok(finish_writer(writer))
 }
 
+/// Writes a package relationship with an optional external target.
 fn write_relationship(
     writer: &mut XmlWriter,
     id: &str,
@@ -776,6 +824,7 @@ fn write_relationship(
     Ok(())
 }
 
+/// Renders the package-level relationship to the main document part.
 fn render_root_relationships() -> Result<Vec<u8>, quick_xml::Error> {
     let mut writer = new_writer()?;
     let mut root = BytesStart::new("Relationships");
@@ -792,6 +841,7 @@ fn render_root_relationships() -> Result<Vec<u8>, quick_xml::Error> {
     Ok(finish_writer(writer))
 }
 
+/// Renders MIME content-type declarations for all package parts.
 fn render_content_types(document: &Document) -> Result<Vec<u8>, quick_xml::Error> {
     let mut writer = new_writer()?;
     let mut root = BytesStart::new("Types");
@@ -852,6 +902,7 @@ fn render_content_types(document: &Document) -> Result<Vec<u8>, quick_xml::Error
     Ok(finish_writer(writer))
 }
 
+/// Writes a package-wide extension-to-content-type mapping.
 fn write_content_type_default(
     writer: &mut XmlWriter,
     extension: &str,
@@ -864,6 +915,7 @@ fn write_content_type_default(
     Ok(())
 }
 
+/// Writes a content-type declaration for one named package part.
 fn write_content_type_override(
     writer: &mut XmlWriter,
     part_name: &str,
@@ -876,6 +928,7 @@ fn write_content_type_override(
     Ok(())
 }
 
+/// Collects distinct external hyperlink targets in document order.
 fn collect_links(document: &Document) -> Vec<String> {
     let mut links = Vec::new();
     for block in &document.blocks {
@@ -890,6 +943,7 @@ fn collect_links(document: &Document) -> Vec<String> {
     links
 }
 
+/// Adds unique hyperlink targets found in a paragraph.
 fn collect_paragraph_links(paragraph: &Paragraph, links: &mut Vec<String>) {
     for run in &paragraph.runs {
         if let RunContent::Hyperlink { url, .. } = &run.content
@@ -900,6 +954,7 @@ fn collect_paragraph_links(paragraph: &Paragraph, links: &mut Vec<String>) {
     }
 }
 
+/// Returns whether numbering definitions are required.
 fn has_lists(document: &Document) -> bool {
     document
         .blocks
@@ -907,14 +962,19 @@ fn has_lists(document: &Document) -> bool {
         .any(|block| matches!(block, Block::List(_)))
 }
 
+/// Returns whether run properties should be emitted for this format.
 fn has_run_properties(formatting: &Formatting) -> bool {
     formatting.font_size.is_some()
+        || formatting.font_family.is_some()
         || formatting.bold.is_some()
         || formatting.italic.is_some()
         || formatting.underline.is_some()
+        || formatting.subscript.is_some()
+        || formatting.superscript.is_some()
         || formatting.color.is_some()
 }
 
+/// Maps document alignment to its WordprocessingML value.
 fn alignment_value(alignment: Alignment) -> &'static str {
     match alignment {
         Alignment::Left => "left",
@@ -924,12 +984,14 @@ fn alignment_value(alignment: Alignment) -> &'static str {
     }
 }
 
+/// Creates an XML writer initialized with the XML declaration.
 fn new_writer() -> Result<XmlWriter, quick_xml::Error> {
     let mut writer = Writer::new(Cursor::new(Vec::new()));
     writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
     Ok(writer)
 }
 
+/// Extracts the completed XML bytes from a writer.
 fn finish_writer(writer: XmlWriter) -> Vec<u8> {
     writer.into_inner().into_inner()
 }

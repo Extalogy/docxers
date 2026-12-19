@@ -11,13 +11,13 @@ use crate::document::formatting::Formatting;
 use crate::document::model::{
     Block, Document, Image, ListBlock, Paragraph, Run, RunContent, Table, TableCell, TableRow,
 };
-use crate::parser::commands::{Instruction, Located, RegionItem};
+use crate::parser::commands::{Instruction, Located, RegionItem, VerticalAlignment};
 
 use super::packs::PackStore;
 use super::state::InterpreterState;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 /// An error encountered while applying instructions.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterpretError {
     /// One-based source line where interpretation failed.
     pub line: usize,
@@ -26,6 +26,7 @@ pub struct InterpretError {
 }
 
 impl fmt::Display for InterpretError {
+    /// Formats the source location and interpreter diagnostic.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "line {}: {}", self.line, self.message)
     }
@@ -138,12 +139,45 @@ pub fn interpret_with_asset_dir(
                 };
                 document.push_text(text.clone(), formatting);
             }
+            Instruction::RichText(segments) => {
+                let base_formatting = if state.text_scope {
+                    state.formatting.clone()
+                } else {
+                    Formatting::default()
+                };
+                let runs = segments
+                    .iter()
+                    .map(|segment| {
+                        let mut formatting = base_formatting.clone();
+                        match segment.vertical_alignment {
+                            Some(VerticalAlignment::Subscript) => {
+                                formatting.subscript = Some(true);
+                                formatting.superscript = Some(false);
+                            }
+                            Some(VerticalAlignment::Superscript) => {
+                                formatting.subscript = Some(false);
+                                formatting.superscript = Some(true);
+                            }
+                            None => {}
+                        }
+                        Run {
+                            content: RunContent::Text(segment.text.clone()),
+                            formatting,
+                        }
+                    })
+                    .collect();
+                document.blocks.push(Block::Paragraph(Paragraph {
+                    runs,
+                    formatting: base_formatting,
+                }));
+            }
         }
     }
 
     Ok(document)
 }
 
+/// Creates a paragraph with one text run and copied formatting.
 fn paragraph(text: String, formatting: &Formatting) -> Paragraph {
     Paragraph {
         runs: vec![Run {
@@ -154,6 +188,7 @@ fn paragraph(text: String, formatting: &Formatting) -> Paragraph {
     }
 }
 
+/// Converts header/footer source items into document paragraphs.
 fn region_paragraphs(items: &[RegionItem]) -> Vec<Paragraph> {
     items
         .iter()
@@ -173,6 +208,7 @@ fn region_paragraphs(items: &[RegionItem]) -> Vec<Paragraph> {
         .collect()
 }
 
+/// Loads a supported PNG or JPEG asset and converts millimetres to EMUs.
 fn load_image(
     asset_dir: &Path,
     source_path: &str,
@@ -230,6 +266,7 @@ fn load_image(
     })
 }
 
+/// Constructs an interpreter error associated with a source line.
 fn error(line: usize, message: impl Into<String>) -> InterpretError {
     InterpretError {
         line,
